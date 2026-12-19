@@ -301,7 +301,7 @@ function wxPanel(m){
 function melLink(d){
   var m = /(\d{2})-(\d{2})-(\d{2})/.exec(String(d.ref || "")) || /(\d{2})-(\d{2})-(\d{2})/.exec(String(d.description || ""));
   if(!m) return '<b>' + esc(d.ref) + '</b>';
-  return '<a href="mel.html?item=' + m[0] + '" target="_blank" rel="noopener" style="color:var(--teal);font-weight:700;text-decoration:underline;padding:6px 0;display:inline-block"><b>' + esc(d.ref) + '</b></a>';
+  return '<a href="mel.html?doc=' + (/^\s*CDL/i.test(String(d.ref || "")) ? "cdl" : "mel") + '&item=' + m[0] + '" target="_blank" rel="noopener" style="color:var(--teal);font-weight:700;text-decoration:underline;padding:6px 0;display:inline-block"><b>' + esc(d.ref) + '</b></a>';
 }
 function sigwxPanel(){
   var h = '<div class="panel"><h2>Significant weather chart, Europe</h2>', src = SIGWX || (SIGAUTO && SIGAUTO.url) || "";

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>MEL</title>
+<title>MEL / CDL</title>
 <style>
 :root{--bar:#b4c3c9;--paper:#e8edef;--panel:rgba(255,255,255,.95);--ink:#12232b;--muted:#566a72;--line:#c6d2d6;--teal:#0e7a7a;--on-teal:#fff;--warn:#a64a00;
   --body:"Avenir Next",-apple-system,"Helvetica Neue",Helvetica,Arial,sans-serif}
@@ -19,6 +19,7 @@ main,.top{max-width:1130px;margin:0 auto}
 h2{margin:0 0 10px;font-size:19px}
 .hint{color:var(--muted);font-size:15px;margin:6px 0 0}.err{color:var(--warn);font-weight:600}
 .btn{font:inherit;color:var(--ink);background:var(--paper);border:1.5px solid var(--line);border-radius:12px;cursor:pointer;min-height:48px;padding:0 18px;font-size:17px}
+a.btn{display:inline-flex;align-items:center;text-decoration:none}.btn.on{background:var(--teal);border-color:var(--teal);color:var(--on-teal);font-weight:650}
 .btn.main{background:var(--teal);border-color:var(--teal);color:var(--on-teal);font-weight:650}
 .row2{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;align-items:center}
 input[type=text]{font:inherit;font-size:18px;min-height:48px;padding:0 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);width:170px}
@@ -27,20 +28,21 @@ input[type=text]{font:inherit;font-size:18px;min-height:48px;padding:0 12px;bord
 </style>
 </head>
 <body>
-<header class="top"><img id="logo" src="logo.png" alt="Air Dolomiti" onerror="this.hidden=true"><h1>MEL</h1></header>
+<header class="top"><img id="logo" src="logo.png" alt="Air Dolomiti" onerror="this.hidden=true"><h1 id="h1">MEL</h1></header>
 <main>
+  <div class="row2" style="margin:0 0 14px"><a class="btn" id="tmel" href="mel.html?doc=mel">MEL</a><a class="btn" id="tcdl" href="mel.html?doc=cdl">CDL</a></div>
   <div class="panel" id="setup" hidden>
-    <h2>Load the MEL once</h2>
-    <p class="hint" style="margin:0 0 10px">Choose the MEL PDF from your iPad (Files). It stays on this iPad only, nothing is uploaded. Do this again only when a new revision comes out.</p>
+    <h2 id="setuptitle">Load the MEL once</h2>
+    <p class="hint" style="margin:0 0 10px" id="setuphint">Choose the MEL PDF from your iPad (Files). It stays on this iPad only, nothing is uploaded. Do this again only when a new revision comes out.</p>
     <input id="file" type="file" accept="application/pdf,.pdf">
     <p class="hint" id="setupmsg"></p>
   </div>
   <div class="panel" id="viewer" hidden>
     <h2 id="title">MEL</h2>
     <div class="row2">
-      <input id="q" type="text" inputmode="numeric" placeholder="e.g. 21-31-02" autocapitalize="off" autocorrect="off">
+      <input id="q" type="text" inputmode="numeric" placeholder="e.g. 32-49-01" autocapitalize="off" autocorrect="off">
       <button class="btn main" id="go" type="button">Open item</button>
-      <button class="btn" id="newfile" type="button">Replace MEL file</button>
+      <button class="btn" id="newfile" type="button">Replace file</button>
     </div>
     <p class="hint" id="msg"></p>
     <div class="list" id="list"></div>
@@ -53,7 +55,8 @@ input[type=text]{font:inherit;font-size:18px;min-height:48px;padding:0 12px;bord
 "use strict";
 var WORKER = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 var $ = function(i){ return document.getElementById(i); };
-var PDF = null, ENTRIES = [], MAXPAGES = 8, token = 0;
+var DOC = (new URLSearchParams(location.search).get("doc") || "mel").toLowerCase() === "cdl" ? "cdl" : "mel";
+var PDF = null, ENTRIES = [], HEADS = [], S5 = 0, MAXPAGES = DOC === "cdl" ? 14 : 8, token = 0;
 
 /* ---- storage on the iPad (IndexedDB) ---- */
 function db(){ return new Promise(function(ok, no){
@@ -61,14 +64,15 @@ function db(){ return new Promise(function(ok, no){
   r.onupgradeneeded = function(){ r.result.createObjectStore("files"); };
   r.onsuccess = function(){ ok(r.result); }; r.onerror = function(){ no(r.error); };
 }); }
-function saveFile(buf){ return db().then(function(d){ return new Promise(function(ok, no){
-  var t = d.transaction("files", "readwrite"); t.objectStore("files").put(buf, "mel");
+function saveFile(buf, extra){ return db().then(function(d){ return new Promise(function(ok, no){
+  var t = d.transaction("files", "readwrite"); t.objectStore("files").put(buf, DOC); if(extra) t.objectStore("files").put(extra, DOC + "index");
   t.oncomplete = ok; t.onerror = function(){ no(t.error); };
 }); }); }
-function loadFile(){ return db().then(function(d){ return new Promise(function(ok, no){
-  var q = d.transaction("files").objectStore("files").get("mel");
+function loadKey(k){ return db().then(function(d){ return new Promise(function(ok, no){
+  var q = d.transaction("files").objectStore("files").get(k);
   q.onsuccess = function(){ ok(q.result || null); }; q.onerror = function(){ no(q.error); };
 }); }); }
+function loadFile(){ return loadKey(DOC); }
 
 /* ---- pdf.js ---- */
 function initWorker(){
@@ -78,6 +82,32 @@ function initWorker(){
 }
 function openPdf(buf){
   return pdfjsLib.getDocument({data: new Uint8Array(buf.slice(0))}).promise.then(function(p){ PDF = p; return readOutline(); });
+}
+/* CDL: find where each item starts (heading at the top of a page, left margin) */
+function cdlRange(){
+  var a = null, b = null; ENTRIES.forEach(function(x){ if(/^SECTION 4\b/i.test(x.title)) a = x.page; if(/^SECTION 5\b/i.test(x.title)) b = x.page; });
+  if(!a || !b) throw new Error("This does not look like the DDPM: Section 4 (CDL) was not found.");
+  return [a, b];
+}
+function buildCdlIndex(progress){
+  var r = cdlRange(), heads = [], last = "", p = r[0];
+  return new Promise(function(ok, no){
+    (function one(){
+      if(p >= r[1]) return ok({heads: heads, s5: r[1]});
+      progress("Reading the CDL pages… " + (p - r[0] + 1) + " of " + (r[1] - r[0]));
+      PDF.getPage(p).then(function(pg){
+        var H = pg.getViewport({scale: 1}).height;
+        return pg.getTextContent().then(function(tc){
+          tc.items.forEach(function(it){
+            var s = it.str || "", x = it.transform[4], top = H - it.transform[5];
+            var m = /^\s*(\d{2}-\d{2}-\d{2})(?=\s|$)/.exec(s);
+            if(m && x < 70 && top < 125 && m[1] !== last){ heads.push({code: m[1], page: p}); last = m[1]; }
+            else if(last && /EMBRAER 190/i.test(s)){ var h = heads[heads.length - 1]; if(h && !h.e190) h.e190 = p; }
+          });
+        });
+      }).then(function(){ p++; setTimeout(one, 0); }, no);
+    })();
+  });
 }
 function readOutline(){
   ENTRIES = [];
@@ -104,18 +134,29 @@ function code(t){ var m = /^\s*(\d{2}-\d{2}-\d{2})/.exec(t); return m ? m[1] : "
 
 /* ---- showing an item ---- */
 function show(c){
-  var my = ++token, pages = $("pages"), list = $("list");
+  var my = ++token, pages = $("pages"), list = $("list"), LBL = DOC.toUpperCase();
   pages.innerHTML = ""; list.innerHTML = ""; $("msg").textContent = ""; $("q").value = c;
-  var e = null; ENTRIES.forEach(function(x){ if(!e && code(x.title) === c) e = x; });
+  var e = null, end = 0, cut = false;
+  if(DOC === "cdl"){
+    var i = -1; HEADS.forEach(function(h, k){ if(i < 0 && h.code === c) i = k; });
+    if(i >= 0){
+      var h = HEADS[i], nxt = i + 1 < HEADS.length ? HEADS[i + 1].page : S5, o = 0;
+      ENTRIES.forEach(function(x){ if(x.page > h.page && (!o || x.page < o)) o = x.page; });
+      e = {title: "CDL " + c, page: Math.max(h.page, h.e190 || h.page)};
+      end = Math.max(e.page, Math.min(nxt, o || nxt) - 1);
+    }
+  } else {
+    ENTRIES.forEach(function(x){ if(!e && code(x.title) === c) e = x; });
+    if(e){ var next = 0; ENTRIES.forEach(function(x){ if(x.page > e.page && (!next || x.page < next)) next = x.page; }); end = next ? Math.max(e.page, next - 1) : e.page; }
+  }
   if(!e){
-    $("title").textContent = "MEL " + c;
-    var same = ENTRIES.filter(function(x){ var k = code(x.title); return k && k.slice(0, 2) === c.slice(0, 2); });
-    $("msg").innerHTML = '<span class="err">No MEL item ' + c + ' found.</span>' + (same.length ? " Items in chapter " + c.slice(0, 2) + ":" : " Nothing for chapter " + c.slice(0, 2) + " either.");
-    same.forEach(function(x){ var a = document.createElement("a"); a.href = "mel.html?item=" + code(x.title); a.textContent = x.title; list.appendChild(a); });
+    $("title").textContent = LBL + " " + c;
+    var same = DOC === "cdl" ? HEADS.filter(function(x){ return x.code.slice(0, 2) === c.slice(0, 2); }).map(function(x){ return {title: "CDL " + x.code, code: x.code}; })
+      : ENTRIES.filter(function(x){ var k = code(x.title); return k && k.slice(0, 2) === c.slice(0, 2); }).map(function(x){ return {title: x.title, code: code(x.title)}; });
+    $("msg").innerHTML = '<span class="err">No ' + LBL + ' item ' + c + ' found.</span>' + (same.length ? " Items in chapter " + c.slice(0, 2) + ":" : " Nothing for chapter " + c.slice(0, 2) + " either.");
+    same.forEach(function(x){ var a = document.createElement("a"); a.href = "mel.html?doc=" + DOC + "&item=" + x.code; a.textContent = x.title; list.appendChild(a); });
     return;
   }
-  var next = 0; ENTRIES.forEach(function(x){ if(x.page > e.page && (!next || x.page < next)) next = x.page; });
-  var end = next ? Math.max(e.page, next - 1) : e.page, cut = false;
   if(end - e.page + 1 > MAXPAGES){ end = e.page + MAXPAGES - 1; cut = true; }
   $("title").textContent = e.title;
   $("msg").textContent = "PDF page " + e.page + (end > e.page ? " to " + end : "") + (cut ? ". Only the first " + MAXPAGES + " pages are shown." : ".");
@@ -132,12 +173,16 @@ function show(c){
 }
 
 /* ---- start ---- */
-function ready(){ $("setup").hidden = true; $("viewer").hidden = false;
+function ready(){ $("setup").hidden = true; $("viewer").hidden = false; $("title").textContent = DOC.toUpperCase();
   var c = new URLSearchParams(location.search).get("item") || location.hash.replace("#", "");
   var m = /(\d{2})-(\d{2})-(\d{2})/.exec(c || "");
-  if(m) show(m[0]); else { $("title").textContent = "MEL"; $("msg").textContent = "Type an item number such as 21-31-02."; }
+  if(m) show(m[0]); else { $("msg").textContent = "Type an item number such as " + (DOC === "cdl" ? "32-49-01" : "21-31-02") + "."; }
 }
 function needFile(msg){ $("viewer").hidden = true; $("setup").hidden = false; $("setupmsg").textContent = msg || ""; }
+function finishOpen(buf, idx){
+  if(DOC === "cdl"){ HEADS = idx.heads; S5 = idx.s5; }
+  else if(!ENTRIES.length) throw new Error("This PDF has no bookmarks, so I cannot find items in it.");
+}
 $("go").onclick = function(){ var m = /(\d{2})\D?(\d{2})\D?(\d{2})/.exec($("q").value); if(m) show(m[1] + "-" + m[2] + "-" + m[3]); else $("msg").innerHTML = '<span class="err">Use the form 21-31-02.</span>'; };
 $("q").onkeydown = function(e){ if(e.key === "Enter") $("go").onclick(); };
 $("newfile").onclick = function(){ needFile(""); };
@@ -145,15 +190,24 @@ $("file").onchange = function(){
   var f = this.files[0]; if(!f) return; $("setupmsg").textContent = "Reading the file…";
   f.arrayBuffer().then(function(buf){
     return openPdf(buf).then(function(){
-      if(!ENTRIES.length) throw new Error("This PDF has no bookmarks, so I cannot find items in it.");
-      return saveFile(buf);
+      if(DOC !== "cdl") return null;
+      return buildCdlIndex(function(t){ $("setupmsg").textContent = t; });
+    }).then(function(idx){
+      if(idx && !idx.heads.length) throw new Error("No CDL items were found in this file.");
+      finishOpen(buf, idx); return saveFile(buf, idx);
     }).then(ready);
   }).catch(function(e){ needFile("Could not use this file: " + (e && e.message || e)); });
 };
 if(typeof pdfjsLib === "undefined"){ needFile("The PDF reader could not be loaded. Check the connection and reload."); return; }
-initWorker().then(loadFile).then(function(buf){
-  if(!buf) return needFile("");
-  return openPdf(buf).then(ready);
+$("h1").textContent = DOC.toUpperCase(); $(DOC === "cdl" ? "tcdl" : "tmel").className = "btn on";
+$("setuptitle").textContent = "Load the " + DOC.toUpperCase() + " once";
+$("setuphint").textContent = DOC === "cdl" ? "Choose the DDPM PDF (it contains Section 4, the CDL) from your iPad (Files). It stays on this iPad only, nothing is uploaded. Reading it takes a few seconds. Do this again only when a new revision comes out." : "Choose the MEL PDF from your iPad (Files). It stays on this iPad only, nothing is uploaded. Do this again only when a new revision comes out.";
+initWorker().then(function(){ return Promise.all([loadFile(), DOC === "cdl" ? loadKey("cdlindex") : null]); }).then(function(r){
+  var buf = r[0], idx = r[1]; if(!buf) return needFile("");
+  return openPdf(buf).then(function(){
+    if(DOC !== "cdl") return null;
+    return idx && idx.heads ? idx : buildCdlIndex(function(t){ $("msg").textContent = t; }).then(function(n){ return saveFile(buf, n).then(function(){ return n; }); });
+  }).then(function(i){ finishOpen(buf, i); ready(); });
 }).catch(function(e){ needFile("Problem: " + (e && e.message || e)); });
 })();
 </script>
