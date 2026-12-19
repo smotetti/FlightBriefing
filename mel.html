@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MEL</title>
+<style>
+:root{--bar:#b4c3c9;--paper:#e8edef;--panel:rgba(255,255,255,.95);--ink:#12232b;--muted:#566a72;--line:#c6d2d6;--teal:#0e7a7a;--on-teal:#fff;--warn:#a64a00;
+  --body:"Avenir Next",-apple-system,"Helvetica Neue",Helvetica,Arial,sans-serif}
+@media (prefers-color-scheme:dark){:root{--paper:#0d1619;--panel:rgba(22,37,43,.94);--ink:#e5eef0;--muted:#8ea4ac;--line:#2a3e46;--teal:#38b6b6;--on-teal:#04181a;--warn:#eb9a55}}
+*{box-sizing:border-box}[hidden]{display:none !important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.45 var(--body);
+  padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+main,.top{max-width:1130px;margin:0 auto}
+.top{margin-bottom:16px;display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;background:var(--bar);color:#12232b;border-radius:14px;padding:14px 22px}
+.top img{display:block;height:64px;width:auto;max-width:60%}.top h1{margin:0;font-size:22px;font-weight:650}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+h2{margin:0 0 10px;font-size:19px}
+.hint{color:var(--muted);font-size:15px;margin:6px 0 0}.err{color:var(--warn);font-weight:600}
+.btn{font:inherit;color:var(--ink);background:var(--paper);border:1.5px solid var(--line);border-radius:12px;cursor:pointer;min-height:48px;padding:0 18px;font-size:17px}
+.btn.main{background:var(--teal);border-color:var(--teal);color:var(--on-teal);font-weight:650}
+.row2{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;align-items:center}
+input[type=text]{font:inherit;font-size:18px;min-height:48px;padding:0 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);width:170px}
+.list a{display:block;padding:10px 4px;border-top:1px solid var(--line);color:var(--ink);text-decoration:none}
+.pages canvas{display:block;width:100%;height:auto;background:#fff;border:1px solid var(--line);border-radius:6px;margin:0 0 14px}
+</style>
+</head>
+<body>
+<header class="top"><img id="logo" src="logo.png" alt="Air Dolomiti" onerror="this.hidden=true"><h1>MEL</h1></header>
+<main>
+  <div class="panel" id="setup" hidden>
+    <h2>Load the MEL once</h2>
+    <p class="hint" style="margin:0 0 10px">Choose the MEL PDF from your iPad (Files). It stays on this iPad only, nothing is uploaded. Do this again only when a new revision comes out.</p>
+    <input id="file" type="file" accept="application/pdf,.pdf">
+    <p class="hint" id="setupmsg"></p>
+  </div>
+  <div class="panel" id="viewer" hidden>
+    <h2 id="title">MEL</h2>
+    <div class="row2">
+      <input id="q" type="text" inputmode="numeric" placeholder="e.g. 21-31-02" autocapitalize="off" autocorrect="off">
+      <button class="btn main" id="go" type="button">Open item</button>
+      <button class="btn" id="newfile" type="button">Replace MEL file</button>
+    </div>
+    <p class="hint" id="msg"></p>
+    <div class="list" id="list"></div>
+    <div class="pages" id="pages"></div>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+(function(){
+"use strict";
+var WORKER = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+var $ = function(i){ return document.getElementById(i); };
+var PDF = null, ENTRIES = [], MAXPAGES = 8, token = 0;
+
+/* ---- storage on the iPad (IndexedDB) ---- */
+function db(){ return new Promise(function(ok, no){
+  var r = indexedDB.open("FlightBriefingMEL", 1);
+  r.onupgradeneeded = function(){ r.result.createObjectStore("files"); };
+  r.onsuccess = function(){ ok(r.result); }; r.onerror = function(){ no(r.error); };
+}); }
+function saveFile(buf){ return db().then(function(d){ return new Promise(function(ok, no){
+  var t = d.transaction("files", "readwrite"); t.objectStore("files").put(buf, "mel");
+  t.oncomplete = ok; t.onerror = function(){ no(t.error); };
+}); }); }
+function loadFile(){ return db().then(function(d){ return new Promise(function(ok, no){
+  var q = d.transaction("files").objectStore("files").get("mel");
+  q.onsuccess = function(){ ok(q.result || null); }; q.onerror = function(){ no(q.error); };
+}); }); }
+
+/* ---- pdf.js ---- */
+function initWorker(){
+  return fetch(WORKER).then(function(r){ return r.text(); }).then(function(t){
+    pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([t], {type: "text/javascript"}));
+  }).catch(function(){ pdfjsLib.GlobalWorkerOptions.workerSrc = WORKER; });
+}
+function openPdf(buf){
+  return pdfjsLib.getDocument({data: new Uint8Array(buf.slice(0))}).promise.then(function(p){ PDF = p; return readOutline(); });
+}
+function readOutline(){
+  ENTRIES = [];
+  return PDF.getOutline().then(function(ol){
+    var chain = Promise.resolve();
+    (function walk(items){
+      (items || []).forEach(function(it){
+        chain = chain.then(function(){
+          var d = it.dest;
+          return (typeof d === "string" ? PDF.getDestination(d) : Promise.resolve(d)).then(function(dest){
+            if(!dest) return;
+            var f = dest[0];
+            if(f && typeof f === "object") return PDF.getPageIndex(f).then(function(i){ ENTRIES.push({title: it.title, page: i + 1}); });
+            if(Number.isInteger(f)) ENTRIES.push({title: it.title, page: f + 1});
+          }).catch(function(){});
+        });
+        walk(it.items);
+      });
+    })(ol);
+    return chain;
+  });
+}
+function code(t){ var m = /^\s*(\d{2}-\d{2}-\d{2})/.exec(t); return m ? m[1] : ""; }
+
+/* ---- showing an item ---- */
+function show(c){
+  var my = ++token, pages = $("pages"), list = $("list");
+  pages.innerHTML = ""; list.innerHTML = ""; $("msg").textContent = ""; $("q").value = c;
+  var e = null; ENTRIES.forEach(function(x){ if(!e && code(x.title) === c) e = x; });
+  if(!e){
+    $("title").textContent = "MEL " + c;
+    var same = ENTRIES.filter(function(x){ var k = code(x.title); return k && k.slice(0, 2) === c.slice(0, 2); });
+    $("msg").innerHTML = '<span class="err">No MEL item ' + c + ' found.</span>' + (same.length ? " Items in chapter " + c.slice(0, 2) + ":" : " Nothing for chapter " + c.slice(0, 2) + " either.");
+    same.forEach(function(x){ var a = document.createElement("a"); a.href = "mel.html?item=" + code(x.title); a.textContent = x.title; list.appendChild(a); });
+    return;
+  }
+  var next = 0; ENTRIES.forEach(function(x){ if(x.page > e.page && (!next || x.page < next)) next = x.page; });
+  var end = next ? Math.max(e.page, next - 1) : e.page, cut = false;
+  if(end - e.page + 1 > MAXPAGES){ end = e.page + MAXPAGES - 1; cut = true; }
+  $("title").textContent = e.title;
+  $("msg").textContent = "PDF page " + e.page + (end > e.page ? " to " + end : "") + (cut ? ". Only the first " + MAXPAGES + " pages are shown." : ".");
+  var p = e.page, width = Math.max(300, pages.clientWidth || 700), dpr = Math.min(2, window.devicePixelRatio || 1);
+  (function one(){
+    if(p > end || my !== token) return;
+    PDF.getPage(p).then(function(pg){
+      var v1 = pg.getViewport({scale: 1}), sc = (width / v1.width) * dpr, v = pg.getViewport({scale: sc});
+      var cv = document.createElement("canvas"); cv.width = Math.floor(v.width); cv.height = Math.floor(v.height);
+      if(my !== token) return; pages.appendChild(cv);
+      return pg.render({canvasContext: cv.getContext("2d"), viewport: v}).promise.then(function(){ p++; one(); });
+    }).catch(function(){ $("msg").innerHTML = '<span class="err">A page could not be drawn.</span>'; });
+  })();
+}
+
+/* ---- start ---- */
+function ready(){ $("setup").hidden = true; $("viewer").hidden = false;
+  var c = new URLSearchParams(location.search).get("item") || location.hash.replace("#", "");
+  var m = /(\d{2})-(\d{2})-(\d{2})/.exec(c || "");
+  if(m) show(m[0]); else { $("title").textContent = "MEL"; $("msg").textContent = "Type an item number such as 21-31-02."; }
+}
+function needFile(msg){ $("viewer").hidden = true; $("setup").hidden = false; $("setupmsg").textContent = msg || ""; }
+$("go").onclick = function(){ var m = /(\d{2})\D?(\d{2})\D?(\d{2})/.exec($("q").value); if(m) show(m[1] + "-" + m[2] + "-" + m[3]); else $("msg").innerHTML = '<span class="err">Use the form 21-31-02.</span>'; };
+$("q").onkeydown = function(e){ if(e.key === "Enter") $("go").onclick(); };
+$("newfile").onclick = function(){ needFile(""); };
+$("file").onchange = function(){
+  var f = this.files[0]; if(!f) return; $("setupmsg").textContent = "Reading the file…";
+  f.arrayBuffer().then(function(buf){
+    return openPdf(buf).then(function(){
+      if(!ENTRIES.length) throw new Error("This PDF has no bookmarks, so I cannot find items in it.");
+      return saveFile(buf);
+    }).then(ready);
+  }).catch(function(e){ needFile("Could not use this file: " + (e && e.message || e)); });
+};
+if(typeof pdfjsLib === "undefined"){ needFile("The PDF reader could not be loaded. Check the connection and reload."); return; }
+initWorker().then(loadFile).then(function(buf){
+  if(!buf) return needFile("");
+  return openPdf(buf).then(ready);
+}).catch(function(e){ needFile("Problem: " + (e && e.message || e)); });
+})();
+</script>
+<script src="menu.js"></script>
+</body>
+</html>

@@ -259,7 +259,7 @@ function aircraftPanel(m){
   var h = '<div class="panel"><h2>Aircraft</h2><div class="cols">';
   m.blocks.forEach(function(b){
     h += '<div class="box"><b>' + esc(b.reg) + (b.type ? ' ' + esc(b.type) : '') + '</b><br><span class="sub">' + b.cards.map(function(c){ return esc(c.flight.number); }).join(", ") + '</span>';
-    h += '<h3>Technical defects</h3>' + (b.defects.length ? '<ul style="margin:0;padding-left:20px">' + b.defects.map(function(d){ return '<li><b>' + esc(d.ref) + '</b> ' + esc(String(d.description).replace(/\|[^|]*\|/g, " ")) + '</li>'; }).join("") + '</ul>' : '<span class="sub">None listed</span>');
+    h += '<h3>Technical defects</h3>' + (b.defects.length ? '<ul style="margin:0;padding-left:20px">' + b.defects.map(function(d){ return '<li>' + melLink(d) + ' ' + esc(String(d.description).replace(/\|[^|]*\|/g, " ")) + '</li>'; }).join("") + '</ul>' : '<span class="sub">None listed</span>');
     var r = b.rot;
     if(r.missing) h += '<h3>Rotation</h3><span class="sub">The rotation of this aircraft was not collected.</span>';
     else {
@@ -297,6 +297,11 @@ function wxPanel(m){
     h += '</div>';
   });
   return h + '</div></div>';
+}
+function melLink(d){
+  var m = /(\d{2})-(\d{2})-(\d{2})/.exec(String(d.ref || "")) || /(\d{2})-(\d{2})-(\d{2})/.exec(String(d.description || ""));
+  if(!m) return '<b>' + esc(d.ref) + '</b>';
+  return '<a href="mel.html?item=' + m[0] + '" target="_blank" rel="noopener" style="color:var(--teal);font-weight:700;text-decoration:underline;padding:6px 0;display:inline-block"><b>' + esc(d.ref) + '</b></a>';
 }
 function sigwxPanel(){
   var h = '<div class="panel"><h2>Significant weather chart, Europe</h2>', src = SIGWX || (SIGAUTO && SIGAUTO.url) || "";
